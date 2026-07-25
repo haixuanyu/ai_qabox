@@ -1,0 +1,16 @@
+services:
+  qa:
+    build: .
+    image: qa-app:latest
+    container_name: qa-app
+    ports:
+      - "8000:8000"
+    environment:
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
+      - ADMIN_KEY=${ADMIN_KEY:-}
+      - HF_ENDPOINT=https://hf-mirror.com
+    volumes:
+      - ./vec_db:/app/vec_db          # 向量库持久化
+      - ./qa.db:/app/qa.db            # SQLite 数据库持久化
+      - ./model_cache:/root/.cache/huggingface  # 模型缓存
+    restart: unless-stopped

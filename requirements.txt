@@ -1,0 +1,13 @@
+fastapi>=0.116.0
+uvicorn[standard]==0.34.0
+langchain==0.3.14
+langchain-openai==0.3.0
+chromadb
+sentence-transformers
+numpy
+httpx
+sqladmin
+sqlalchemy
+aiosqlite
+rank-bm25
+jieba

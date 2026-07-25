@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chat</title>
+<script src="/static/vue.js"></script>
+<script src="/static/marked.min.js"></script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family: system-ui; background:#f5f5f5; display:flex; justify-content:center; align-items:center; height:100vh; }
+  #app { width:700px; max-width:90vw; height:90vh; background:#fff; border-radius:12px; box-shadow:0 2px 12px rgba(0,0,0,.1); display:flex; flex-direction:column; overflow:hidden; }
+  .msgs { flex:1; overflow-y:auto; padding:20px; }
+  .msg { margin-bottom:16px; display:flex; gap:8px; }
+  .msg.user { justify-content:flex-end; }
+  .bubble { max-width:80%; padding:10px 14px; border-radius:12px; line-height:1.5; white-space:pre-wrap; }
+  .msg.user .bubble { background:#1677ff; color:#fff; border-bottom-right-radius:4px; }
+  .msg.ai .bubble { background:#f0f0f0; color:#333; border-bottom-left-radius:4px; }
+  .bubble.md h1,.bubble.md h2,.bubble.md h3 { margin:8px 0 4px; font-size:15px; }
+  .bubble.md p { margin:4px 0; }
+  .bubble.md ul,.bubble.md ol { padding-left:18px; margin:4px 0; }
+  .bubble.md li { margin:2px 0; }
+  .bubble.md code { background:rgba(0,0,0,.08); padding:2px 5px; border-radius:3px; font-size:13px; }
+  .bubble.md pre { background:#282c34; color:#abb2bf; padding:12px; border-radius:6px; overflow-x:auto; margin:6px 0; }
+  .bubble.md pre code { background:transparent; padding:0; color:inherit; }
+  .bubble.md blockquote { border-left:3px solid #1677ff; padding-left:10px; margin:6px 0; color:#666; }
+  .bubble.md table { border-collapse:collapse; margin:6px 0; }
+  .bubble.md th,.bubble.md td { border:1px solid #ddd; padding:4px 8px; font-size:13px; }
+  .bubble.md strong { font-weight:600; }
+  .input-area { display:flex; gap:10px; padding:16px; border-top:1px solid #eee; }
+  .input-area input { flex:1; padding:10px 14px; border:1px solid #ddd; border-radius:8px; outline:none; font-size:14px; }
+  .input-area input:focus { border-color:#1677ff; }
+  .input-area button { padding:10px 20px; background:#1677ff; color:#fff; border:none; border-radius:8px; cursor:pointer; font-size:14px; }
+  .input-area button:disabled { opacity:.5; cursor:not-allowed; }
+  .overlay { position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,.4); display:flex; justify-content:center; align-items:center; z-index:1000; }
+  .modal { background:#fff; border-radius:12px; padding:32px 48px; text-align:center; box-shadow:0 4px 20px rgba(0,0,0,.15); }
+  .modal p { font-size:16px; color:#333; margin-bottom:20px; }
+  .modal button { padding:8px 32px; background:#1677ff; color:#fff; border:none; border-radius:6px; cursor:pointer; font-size:14px; }
+  .tabs { display:flex; justify-content:center; border-bottom:2px solid #eee; }
+  .tabs a { padding:10px 32px; text-decoration:none; font-size:14px; color:#999; border-bottom:2px solid transparent; margin-bottom:-2px; transition:all .2s; }
+  .tabs a.on { color:#1677ff; border-bottom-color:#1677ff; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="tabs"><a href="/" class="on">对话</a><a href="/qa">提问箱</a></div>
+  <div class="msgs" ref="msgBox">
+    <div v-for="(m,i) in messages" :key="i" :class="['msg', m.role]">
+      <div v-if="m.role==='ai'" class="bubble md" v-html="md ? md.parse(m.content || '') : m.content"></div>
+      <div v-else class="bubble">{{ m.content }}</div>
+    </div>
+  </div>
+  <div class="input-area">
+    <input v-model="input" @keyup.enter="send" placeholder="输入消息..." :disabled="loading">
+    <button @click="send" :disabled="loading || !input.trim()">发送</button>
+  </div>
+  <div class="overlay" v-if="showNoMatch" @click.self="showNoMatch=false">
+    <div class="modal">
+      <p>未在知识库中检索到相关信息，是否将该问题向作者提问？</p>
+      <p style="font-size:13px;color:#999;margin-top:-12px;">{{ pendingQuery }}</p>
+      <div>
+        <button @click="submitToAuthor" style="margin-right:12px;">向作者提问</button>
+        <button @click="showNoMatch=false" style="background:#999;">知道了</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const { createApp, ref, nextTick, onMounted } = Vue
+createApp({
+  setup() {
+    let sessionId = localStorage.getItem("qa_session_id")
+    if (!sessionId) {
+      sessionId = crypto.randomUUID()
+      localStorage.setItem("qa_session_id", sessionId)
+    }
+    const messages = ref([])
+    const input = ref("")
+    const loading = ref(false)
+    const msgBox = ref(null)
+    const showNoMatch = ref(false)
+    const pendingQuery = ref("")
+    const md = typeof marked !== "undefined" ? marked : null
+
+    onMounted(async () => {
+      try {
+        const res = await fetch("/api/rag/history?session_id=" + sessionId)
+        const data = await res.json()
+        messages.value = data.messages
+        await nextTick()
+        msgBox.value.scrollTop = msgBox.value.scrollHeight
+      } catch(_) {}
+    })
+
+    async function submitToAuthor() {
+      await fetch("/api/qa/submit", {
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({query: pendingQuery.value})
+      })
+      showNoMatch.value = false
+    }
+
+    async function send() {
+      const text = input.value.trim()
+      if (!text || loading.value) return
+      messages.value.push({ role:"user", content:text })
+      input.value = ""
+      loading.value = true
+      await scrollDown()
+
+      let aiIdx = -1
+      try {
+        const res = await fetch("/api/rag/ask", {
+          method:"POST",
+          headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({query:text, session_id: sessionId})
+        })
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buf = ""
+        while (true) {
+          const {done, value} = await reader.read()
+          if (done) break
+          buf += decoder.decode(value, {stream:true})
+          const frames = buf.split("\n\n")
+          buf = frames.pop()
+          for (const frame of frames) {
+            if (!frame.trim()) continue
+            for (const line of frame.split("\n")) {
+              if (line === "data: [NO_MATCH]") {
+                pendingQuery.value = text
+                showNoMatch.value = true
+              } else if (line.startsWith("data: ") && line !== "data: [DONE]") {
+                if (aiIdx < 0) {
+                  messages.value.push({ role:"ai", content:"" })
+                  aiIdx = messages.value.length - 1
+                }
+                messages.value[aiIdx].content += line.slice(6)
+              }
+            }
+          }
+          await scrollDown()
+        }
+      } catch(e) {
+        const target = aiIdx >= 0 ? messages.value[aiIdx] : null
+        if (target) {
+          target.content = "请求失败: " + e.message
+        } else {
+          messages.value.push({ role:"ai", content:"请求失败: " + e.message })
+        }
+      }
+      loading.value = false
+      await scrollDown()
+    }
+
+    async function scrollDown() {
+      await nextTick()
+      msgBox.value.scrollTop = msgBox.value.scrollHeight
+    }
+
+    return { messages, input, loading, msgBox, showNoMatch, pendingQuery, submitToAuthor, send, md }
+  }
+}).mount("#app")
+</script>
+</body>
+</html>
