@@ -82,5 +82,9 @@ class RAG:
         ranked = await asyncio.to_thread(rerank, query, texts)
 
         meta_map = {doc: meta for doc, meta in pool}
-        final = [(text, score, meta_map.get(text, {})) for text, score in ranked[:_FINAL_K]]
+        if ranked:
+            final = [(text, score, meta_map.get(text, {})) for text, score in ranked[:_FINAL_K]]
+        else:
+            # 无 reranker 时直接使用 RRF 融合结果
+            final = [(doc, 0.0, meta_map.get(doc, {})) for doc, _ in pool[:_FINAL_K]]
         return final, best_vec_score
